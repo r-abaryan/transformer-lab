@@ -739,11 +739,19 @@ def _run_formal_impl(
         require(decision["historical_repair_passed"][cell] == ab_report["gates"][arm]["repair"],
                 f"Quartet historical_repair_passed[{cell}] diverged from historical A/B report gates")
 
+    execution_scope = "formal" if overrides is None else "synthetic"
+    acceptance_policy = (
+        "Formal acceptance requires audit.json with passed=true, formal_acceptance=true, "
+        "audit_scope='formal', and report_sha256 matching this file."
+        if overrides is None
+        else "Synthetic fixture execution only; NOT valid for formal acceptance."
+    )
     mem_after = process_memory()
     _check_windows_memory(mem_before, mem_after)
     report.update(
         status="completed_unaudited",
-        acceptance_policy="Formal acceptance requires audit.json with passed=true, formal_acceptance=true, and report_sha256 matching this file.",
+        execution_scope=execution_scope,
+        acceptance_policy=acceptance_policy,
         formal_updates=sum(r["updates"] for r in report["runs"]),
         decision=decision,
         metrics_sha256=digest(csv_path),
@@ -801,6 +809,8 @@ def _run_formal_impl(
     return dict(
         passed=True,
         accepted=acceptance["accepted"],
+        formal_acceptance=acceptance["formal_acceptance"],
+        audit_scope=acceptance["audit_scope"],
         output_directory=_audit_dir_relative(out_dir, root),
         formal_updates=report["formal_updates"],
         report_sha256=acceptance["report_sha256"],

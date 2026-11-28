@@ -485,10 +485,12 @@ class FormalRunnerAndAuditTests(unittest.TestCase):
         )
         self.assertTrue(res["passed"])
         self.assertTrue(res["accepted"])
+        self.assertFalse(res["formal_acceptance"])
+        self.assertEqual(res["audit_scope"], "synthetic")
         self.assertEqual(res["formal_updates"], 8)
         self.assertTrue(res["audit"]["passed"])
-        self.assertTrue(res["audit"]["formal_acceptance"])
-        self.assertEqual(res["audit"]["audit_scope"], "formal")
+        self.assertFalse(res["audit"]["formal_acceptance"])
+        self.assertEqual(res["audit"]["audit_scope"], "synthetic")
         self.assertEqual(res["audit"]["cd_updates"], 8)
         self.assertTrue(res["audit"]["frozen_ffn_bitwise_unchanged"])
 
@@ -506,6 +508,8 @@ class FormalRunnerAndAuditTests(unittest.TestCase):
         self.assertTrue(auditor._audit_directory_for_tests(out_dir, **audit_args)["passed"])
         accept_args = {k: v for k, v in audit_args.items() if k != "save"}
         self.assertTrue(auditor._verify_acceptance_for_tests(out_dir, **accept_args)["accepted"])
+        with self.assertRaisesRegex(AssertionError, "invalid execution_scope"):
+            auditor.verify_acceptance(out_dir, root=self.root, reaudit=False)
 
         report_path = out_dir / "report.json"
         orig_report_bytes = report_path.read_bytes()
@@ -654,8 +658,12 @@ class FormalRunnerAndAuditTests(unittest.TestCase):
         lineage_mock.assert_called_once_with(self.root)
         self.assertTrue(res["passed"])
         self.assertTrue(res["accepted"])
+        self.assertFalse(res["formal_acceptance"])
+        self.assertEqual(res["audit_scope"], "synthetic")
         self.assertEqual(res["formal_updates"], 16)
         self.assertTrue(res["audit"]["passed"])
+        self.assertFalse(res["audit"]["formal_acceptance"])
+        self.assertEqual(res["audit"]["audit_scope"], "synthetic")
         self.assertEqual(res["audit"]["cd_updates"], 16)
 
         out_dir = self.root / "results/multistage_out"
@@ -766,14 +774,20 @@ class FormalRunnerAndAuditTests(unittest.TestCase):
 
     def test_public_entrypoints_derive_lock_and_reject_incompatible_config(self):
         meta = _build_mini_study_workspace(self.root)
-        with self.assertRaises(TypeError):
-            runner.run_formal("override_bad", authorize=True, root=self.root, expected_stages=(6004,))
-        with self.assertRaises(TypeError):
-            runner.run_formal("override_bad", authorize=True, root=self.root, verify_history=False)
-        with self.assertRaises(TypeError):
-            auditor.audit_directory(self.root / "results/missing", root=self.root, expected_stages=(6004,))
-        with self.assertRaises(TypeError):
-            auditor.audit_directory(self.root / "results/missing", root=self.root, verify_lock=False)
+        for bad_kwargs in (
+            dict(expected_stages=(6004,)),
+            dict(verify_history=False),
+        ):
+            with self.subTest(runner_bad_kwargs=bad_kwargs):
+                with self.assertRaises(TypeError):
+                    runner.run_formal("override_bad", authorize=True, root=self.root, **bad_kwargs)
+        for bad_kwargs in (
+            dict(expected_stages=(6004,)),
+            dict(verify_lock=False),
+        ):
+            with self.subTest(auditor_bad_kwargs=bad_kwargs):
+                with self.assertRaises(TypeError):
+                    auditor.audit_directory(self.root / "results/missing", root=self.root, **bad_kwargs)
 
         lock_doc = json.loads((self.root / "results/copy_decoder_ffn_adaptation/lock.json").read_text(encoding="utf-8"))
         bad_budget_lock = copy.deepcopy(lock_doc)
@@ -888,6 +902,8 @@ class FormalRunnerAndAuditTests(unittest.TestCase):
         )
         good_dir = self.root / "results/good_acceptance_check"
         self.assertTrue(res["accepted"])
+        self.assertFalse(res["formal_acceptance"])
+        self.assertEqual(res["audit_scope"], "synthetic")
         acc = auditor._verify_acceptance_for_tests(
             good_dir,
             root=self.root,
@@ -898,6 +914,10 @@ class FormalRunnerAndAuditTests(unittest.TestCase):
             expected_stage_targets=meta["stage_targets"],
         )
         self.assertTrue(acc["accepted"])
+        self.assertFalse(acc["formal_acceptance"])
+        self.assertEqual(acc["audit_scope"], "synthetic")
+        with self.assertRaisesRegex(AssertionError, "invalid execution_scope"):
+            auditor.verify_acceptance(good_dir, root=self.root, reaudit=False)
 
         # Completed-but-unaudited directory (missing audit.json) or stale report_sha256 is rejected.
         audit_path = good_dir / "audit.json"

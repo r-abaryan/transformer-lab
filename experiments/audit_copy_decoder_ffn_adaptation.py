@@ -834,6 +834,9 @@ def _audit_directory_impl(
         _strict_close(pre_env.get(key), lock["budget"][key], f"preflight.environment.{key}")
     require(report.get("status") == "completed_unaudited",
             f"Unauditable report status: {report.get('status')}")
+    expected_exec_scope = "formal" if overrides is None else "synthetic"
+    require(report.get("execution_scope") == expected_exec_scope,
+            f"Unexpected report execution_scope: {report.get('execution_scope')!r} != {expected_exec_scope!r}")
     require(plan.get("lock_sha256") == digest(lock_dir / "lock.json"), "Plan lock_sha256 mismatch")
     require(report.get("plan_sha256") == digest(out_dir / "plan.json"), "Report plan_sha256 mismatch")
     require(plan.get("preflight_sha256") == digest(out_dir / "preflight.json"), "Plan preflight_sha256 mismatch")
@@ -1020,13 +1023,17 @@ def _audit_directory_impl(
     verify_protected_hashes(root, lock["study_hashes"])
     verify_protected_hashes(root, lock["historical_artifact_hashes"])
 
-    is_formal = bool(verify_lock and check_ab_checkpoints and runtime_matches and not diagnostic_cross_runtime)
+    is_synthetic = overrides is not None
+    is_formal = bool((not is_synthetic) and verify_lock and check_ab_checkpoints and runtime_matches and not diagnostic_cross_runtime)
     if diagnostic_cross_runtime or not runtime_matches:
         audit_scope = "diagnostic_cross_runtime"
         limitation = (
             "Cross-runtime diagnostic audit only (live torch differs from locked torch or diagnostic mode enabled); "
             "NOT valid for formal acceptance."
         )
+    elif is_synthetic:
+        audit_scope = "synthetic"
+        limitation = "Synthetic fixture audit only; NOT valid for formal acceptance."
     elif not (verify_lock and check_ab_checkpoints):
         audit_scope = "diagnostic_unverified_lock_or_checkpoints"
         limitation = "Diagnostic non-canonical audit without full lock and A/B checkpoint verification; NOT valid for formal acceptance."
@@ -1136,16 +1143,20 @@ def _verify_acceptance_impl(directory, root=ROOT, lock_name=DEFAULT_LOCK_NAME, r
     report = decode_json(report_path.read_text(encoding="utf-8"))
     audit_doc = decode_json(audit_path.read_text(encoding="utf-8"))
     require(isinstance(report, dict) and isinstance(audit_doc, dict), "report.json and audit.json must be objects")
+    expected_scope = "formal" if overrides is None else "synthetic"
+    expected_formal_acceptance = (overrides is None)
     require(report.get("status") == "completed_unaudited",
             f"Formal acceptance rejected: invalid report status {report.get('status')!r}")
+    require(report.get("execution_scope") == expected_scope,
+            f"Formal acceptance rejected: invalid execution_scope {report.get('execution_scope')!r}")
     require(audit_doc.get("passed") is True
-            and audit_doc.get("formal_acceptance") is True
-            and audit_doc.get("audit_scope") == "formal"
+            and audit_doc.get("formal_acceptance") is expected_formal_acceptance
+            and audit_doc.get("audit_scope") == expected_scope
             and audit_doc.get("runtime_matches_locked_torch") is True
             and audit_doc.get("frozen_ffn_bitwise_unchanged") is True
             and audit_doc.get("paired_streams_exact") is True
             and audit_doc.get("decision_reconciled") is True,
-            "Formal acceptance rejected: audit.json is not a passing formal audit")
+            "Formal acceptance rejected: audit.json does not match required acceptance scope")
     audit_env = audit_doc.get("audit_environment")
     require(isinstance(audit_env, dict) and audit_env.get("torch") == lock["environment"]["torch"],
             "Formal acceptance rejected: audit_environment torch mismatch")
@@ -1165,6 +1176,8 @@ def _verify_acceptance_impl(directory, root=ROOT, lock_name=DEFAULT_LOCK_NAME, r
 
     return dict(
         accepted=True,
+        formal_acceptance=expected_formal_acceptance,
+        audit_scope=expected_scope,
         output_directory=str(out_dir.relative_to(root).as_posix()),
         report_sha256=actual_report_sha,
         audit_sha256=digest(audit_path),
